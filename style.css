@@ -974,6 +974,19 @@ header p {
       display: none;
 }
 
+.my-space-layout[data-active-view="posts"] {
+      grid-template-columns: minmax(0, 1fr);
+}
+
+.my-space-layout[data-active-view="posts"] .my-space-collections-panel {
+      display: none;
+}
+
+.my-space-layout[data-active-view="posts"] .my-space-posts-panel {
+      width: min(100%, 900px);
+      margin: 0 auto;
+}
+
 .my-space-layout[data-active-view="collections"] .my-space-collections-panel {
       width: min(100%, 900px);
       margin: 0 auto;
