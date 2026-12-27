@@ -524,18 +524,86 @@ function configureCollectionSaveButton(button, collectionType, itemId) {
     setCollectionSaveButtonState(button, collectionType, itemId);
 }
 
-function createSavedItemRemoveButton(collectionType, item) {
+function createOverflowMenu(ariaLabel, actions) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "overflow-menu";
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "overflow-menu-trigger";
+    trigger.textContent = "⋯";
+    trigger.setAttribute("aria-label", ariaLabel);
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-haspopup", "menu");
+
+    const menu = document.createElement("div");
+    menu.className = "overflow-menu-panel";
+    menu.setAttribute("role", "menu");
+    menu.hidden = true;
+
+    trigger.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const wasOpen = !menu.hidden;
+        document.querySelectorAll(".overflow-menu-panel").forEach((openMenu) => {
+            openMenu.hidden = true;
+            const openTrigger = openMenu.parentElement.querySelector(".overflow-menu-trigger");
+            if (openTrigger) openTrigger.setAttribute("aria-expanded", "false");
+        });
+        menu.hidden = wasOpen;
+        trigger.setAttribute("aria-expanded", String(!wasOpen));
+    });
+
+    actions.forEach((action) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "overflow-menu-item";
+        button.textContent = action.label;
+        button.setAttribute("role", "menuitem");
+        if (action.danger) button.classList.add("danger");
+        button.addEventListener("click", (event) => {
+            event.stopPropagation();
+            menu.hidden = true;
+            trigger.setAttribute("aria-expanded", "false");
+            action.onClick(button);
+        });
+        menu.appendChild(button);
+    });
+
+    wrapper.appendChild(trigger);
+    wrapper.appendChild(menu);
+    return wrapper;
+}
+
+function initOverflowMenus() {
+    document.addEventListener("click", (event) => {
+        if (event.target.closest(".overflow-menu")) return;
+        document.querySelectorAll(".overflow-menu-panel:not([hidden])").forEach((menu) => {
+            menu.hidden = true;
+            const trigger = menu.parentElement.querySelector(".overflow-menu-trigger");
+            if (trigger) trigger.setAttribute("aria-expanded", "false");
+        });
+    });
+    document.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        document.querySelectorAll(".overflow-menu-panel:not([hidden])").forEach((menu) => {
+            menu.hidden = true;
+            const trigger = menu.parentElement.querySelector(".overflow-menu-trigger");
+            if (trigger) {
+                trigger.setAttribute("aria-expanded", "false");
+                trigger.focus();
+            }
+        });
+    });
+}
+
+function createSavedItemMenu(collectionType, item) {
     const itemId = getCollectionItemId(collectionType, item);
     const title = item.title || item.name || "item";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "saved-item-remove";
-    button.textContent = "Remove";
-    button.setAttribute("aria-label", `Remove ${title} from saved ${collectionType}`);
-    button.addEventListener("click", () => {
-        void handleSavedCollectionRemove(collectionType, itemId, item, button);
-    });
-    return button;
+    return createOverflowMenu(`Actions for ${title}`, [{
+        label: "Remove from collection",
+        danger: true,
+        onClick: (button) => void handleSavedCollectionRemove(collectionType, itemId, item, button)
+    }]);
 }
 
 async function handleSavedCollectionRemove(collectionType, itemId, item, button) {
@@ -727,7 +795,7 @@ function createSavedMusicItem(item) {
     info.appendChild(details);
     thumb.appendChild(poster);
     thumb.appendChild(info);
-    thumb.appendChild(createSavedItemRemoveButton("music", safeItem));
+    thumb.appendChild(createSavedItemMenu("music", safeItem));
 
     return thumb;
 }
@@ -1491,7 +1559,7 @@ function createSavedArtItem(item) {
     info.appendChild(details);
     thumb.appendChild(poster);
     thumb.appendChild(info);
-    thumb.appendChild(createSavedItemRemoveButton("art", safeItem));
+    thumb.appendChild(createSavedItemMenu("art", safeItem));
 
     return thumb;
 }
@@ -2185,7 +2253,7 @@ function createSavedBookItem(item) {
     info.appendChild(details);
     thumb.appendChild(cover);
     thumb.appendChild(info);
-    thumb.appendChild(createSavedItemRemoveButton("books", safeItem));
+    thumb.appendChild(createSavedItemMenu("books", safeItem));
 
     return thumb;
 }
@@ -2787,7 +2855,7 @@ function createSavedMovieItem(movie) {
     info.appendChild(description);
     card.appendChild(poster);
     card.appendChild(info);
-    card.appendChild(createSavedItemRemoveButton("movies", movie));
+    card.appendChild(createSavedItemMenu("movies", movie));
     return card;
 }
 
@@ -4578,7 +4646,8 @@ async function handlePostDelete(postData, postElement) {
     const { error } = await window.coucouSupabase
         .from("posts")
         .delete()
-        .eq("id", postData.id);
+        .eq("id", postData.id)
+        .eq("author_id", currentSessionUser.id);
 
     if (error) {
         alert("Could not delete post from database: " + error.message);
@@ -4595,26 +4664,95 @@ async function handlePostDelete(postData, postElement) {
     void loadPostsFromSupabase();
 }
 
-async function handlePostEdit(postData, contentElement) {
+async function handlePostEdit(postData, postElement, contentElement) {
     if (!window.coucouSupabase || !currentSessionUser || postData.author_id !== currentSessionUser.id) return;
-    const nextText = window.prompt("Edit your caption", postData.text || "");
-    if (nextText === null || nextText === postData.text) return;
-    if (!nextText.trim() && !(postData.image_paths && postData.image_paths.length)) {
-        setProfileAuthState("A post needs text or at least one photo.", true);
-        return;
-    }
+    if (postElement.querySelector(".post-edit-form")) return;
 
-    const { error } = await window.coucouSupabase
-        .from("posts")
-        .update({ text: nextText })
-        .eq("id", postData.id);
-    if (error) {
-        setProfileAuthState(`Post could not be updated: ${error.message}`, true);
-        console.error("[Posts] Supabase post update failed:", error);
-        return;
-    }
-    postData.text = nextText;
-    if (contentElement) contentElement.textContent = nextText;
+    const originalText = String(postData.text || "");
+    const editForm = document.createElement("form");
+    editForm.className = "post-edit-form";
+    const textArea = document.createElement("textarea");
+    textArea.className = "post-edit-textarea";
+    textArea.setAttribute("aria-label", "Edit post caption");
+    textArea.value = originalText;
+
+    const state = document.createElement("p");
+    state.className = "post-edit-state";
+    state.setAttribute("aria-live", "polite");
+
+    const actions = document.createElement("div");
+    actions.className = "post-edit-actions";
+    const saveButton = document.createElement("button");
+    saveButton.type = "submit";
+    saveButton.textContent = "Save changes";
+    const cancelButton = document.createElement("button");
+    cancelButton.type = "button";
+    cancelButton.textContent = "Cancel";
+    cancelButton.addEventListener("click", () => {
+        editForm.remove();
+        if (contentElement) contentElement.hidden = !postData.text;
+    });
+
+    actions.appendChild(saveButton);
+    actions.appendChild(cancelButton);
+    editForm.appendChild(textArea);
+    editForm.appendChild(state);
+    editForm.appendChild(actions);
+    const header = postElement.querySelector(".post-header");
+    if (header) header.after(editForm);
+    if (contentElement) contentElement.hidden = true;
+    textArea.focus();
+
+    editForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const nextText = textArea.value.trim();
+        if (nextText === "" && originalText.trim()) {
+            state.textContent = "Your existing caption is still here. Enter a caption before saving.";
+            return;
+        }
+        if (!nextText && !(postData.image_paths && postData.image_paths.length)) {
+            state.textContent = "A post needs a caption or at least one photo.";
+            return;
+        }
+        if (nextText === originalText) {
+            editForm.remove();
+            if (contentElement) contentElement.hidden = !postData.text;
+            return;
+        }
+
+        saveButton.disabled = true;
+        cancelButton.disabled = true;
+        state.textContent = "Saving your caption...";
+        let result;
+        try {
+            result = await window.coucouSupabase
+                .from("posts")
+                .update({ text: nextText })
+                .eq("id", postData.id)
+                .eq("author_id", currentSessionUser.id)
+                .select("id")
+                .maybeSingle();
+        } catch (error) {
+            result = { data: null, error };
+        }
+        if (result.error || !result.data) {
+            const errorMessage = result.error
+                ? result.error.message || "Please try again."
+                : "The post was not updated. Check your connection and try again.";
+            state.textContent = `Could not update your post: ${errorMessage}`;
+            if (result.error) console.error("[Posts] Supabase post update failed:", result.error);
+            saveButton.disabled = false;
+            cancelButton.disabled = false;
+            return;
+        }
+
+        postData.text = nextText;
+        if (contentElement) {
+            contentElement.textContent = nextText;
+            contentElement.hidden = !nextText;
+        }
+        editForm.remove();
+    });
 }
 
 async function syncCommentToSupabase(postData, commentObj) {
@@ -4761,30 +4899,10 @@ function createPostElement(postData) {
     header.appendChild(name);
     header.appendChild(time);
 
-    if (currentSessionUser && isUserPostAuthor(postData, currentSessionUser)) {
-        const editPostBtn = document.createElement("button");
-        editPostBtn.type = "button";
-        editPostBtn.className = "post-edit-btn";
-        editPostBtn.textContent = "Edit";
-        editPostBtn.addEventListener("click", () => {
-            void handlePostEdit(postData, content);
-        });
-        header.appendChild(editPostBtn);
-
-        const deletePostBtn = document.createElement("button");
-        deletePostBtn.type = "button";
-        deletePostBtn.className = "post-delete-btn";
-        deletePostBtn.title = "Delete post";
-        deletePostBtn.textContent = "Delete";
-        deletePostBtn.addEventListener("click", () => {
-            void handlePostDelete(postData, post);
-        });
-        header.appendChild(deletePostBtn);
-    }
-
     const imageUrls = Array.isArray(postData.image_urls) ? postData.image_urls : [];
+    let gallery = null;
     if (imageUrls.length) {
-        const gallery = document.createElement("div");
+        gallery = document.createElement("div");
         gallery.className = "post-image-gallery";
         imageUrls.forEach((url, index) => {
             const image = document.createElement("img");
@@ -4793,13 +4911,26 @@ function createPostElement(postData) {
             image.loading = "lazy";
             gallery.appendChild(image);
         });
-        post.appendChild(gallery);
     }
 
     const content = document.createElement("p");
     content.className = "post-content";
     content.textContent = postData.text || "";
     if (!postData.text) content.hidden = true;
+
+    if (currentSessionUser && isUserPostAuthor(postData, currentSessionUser)) {
+        header.appendChild(createOverflowMenu("Post actions", [
+            {
+                label: "Edit post",
+                onClick: () => void handlePostEdit(postData, post, content)
+            },
+            {
+                label: "Delete Post",
+                danger: true,
+                onClick: () => void handlePostDelete(postData, post)
+            }
+        ]));
+    }
 
     const actions = document.createElement("div");
     actions.className = "post-actions";
@@ -4918,6 +5049,7 @@ function createPostElement(postData) {
     commentsWrap.appendChild(commentList);
 
     post.appendChild(header);
+    if (gallery) post.appendChild(gallery);
     if (postData.text) post.appendChild(content);
     post.appendChild(actions);
     post.appendChild(commentsWrap);
@@ -5140,6 +5272,7 @@ window.addEventListener("DOMContentLoaded", () => {
     initNavigation();
     initMySpaceTabs();
     initCollectionTabs();
+    initOverflowMenus();
     initDetailsDelegation();
     initMusicSearch();
     initArtSearch();

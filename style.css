@@ -3585,4 +3585,195 @@ header p {
       margin-top: 20px;
 }
 
+/* Post photos and contextual actions */
+.post-card {
+      position: relative;
+      overflow: visible;
+}
+
+.post-header {
+      position: relative;
+      min-width: 0;
+}
+
+.post-header > strong {
+      overflow-wrap: anywhere;
+}
+
+.post-header > span {
+      white-space: nowrap;
+}
+
+.post-image-gallery {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      gap: 12px;
+}
+
+.post-image-gallery img {
+      display: block;
+      width: 100%;
+      height: auto;
+      object-fit: contain;
+      border-radius: 12px;
+}
+
+.overflow-menu {
+      position: relative;
+      flex: 0 0 auto;
+      z-index: 5;
+}
+
+.post-header > .overflow-menu {
+      margin-left: auto;
+}
+
+.overflow-menu-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      min-width: 44px;
+      padding: 0 0 8px;
+      border: 1px solid #d9edf5;
+      border-radius: 50%;
+      background: #fffdf8;
+      color: #557080;
+      font: 700 26px/1 Arial, sans-serif;
+      cursor: pointer;
+      touch-action: manipulation;
+}
+
+.overflow-menu-trigger:hover,
+.overflow-menu-trigger[aria-expanded="true"] {
+      border-color: #d7a26d;
+      color: #7a4a1d;
+      background: #fff8ed;
+}
+
+.overflow-menu-panel {
+      position: absolute;
+      top: calc(100% + 5px);
+      right: 0;
+      z-index: 20;
+      display: grid;
+      min-width: 190px;
+      padding: 6px;
+      border: 1px solid #d9edf5;
+      border-radius: 14px;
+      background: #fffdf8;
+      box-shadow: 0 8px 24px rgba(49, 73, 83, 0.18);
+}
+
+.overflow-menu-panel[hidden] {
+      display: none;
+}
+
+.overflow-menu-item {
+      min-height: 42px;
+      padding: 9px 12px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: #405967;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      touch-action: manipulation;
+}
+
+.overflow-menu-item:hover,
+.overflow-menu-item:focus-visible {
+      background: #e8f7ff;
+}
+
+.overflow-menu-item.danger {
+      color: #a34f55;
+}
+
+.overflow-menu-item.danger:hover,
+.overflow-menu-item.danger:focus-visible {
+      background: #fff0ed;
+}
+
+.overflow-menu-trigger:focus-visible,
+.overflow-menu-item:focus-visible {
+      outline: 2px solid #d7a26d;
+      outline-offset: 2px;
+}
+
+.my-space-collections-panel {
+      overflow: visible;
+}
+
+.saved-item-thumb {
+      position: relative;
+      overflow: visible;
+      padding-right: 62px;
+}
+
+.saved-item-thumb > .overflow-menu {
+      position: absolute;
+      top: 50%;
+      right: 8px;
+      transform: translateY(-50%);
+}
+
+.post-edit-form {
+      display: grid;
+      gap: 8px;
+      margin: 0 0 14px;
+}
+
+.post-edit-textarea {
+      box-sizing: border-box;
+      width: 100%;
+      min-height: 96px;
+      padding: 12px;
+      border: 1px solid #cfeaf3;
+      border-radius: 12px;
+      background: #fff;
+      color: #333;
+      font: inherit;
+      resize: vertical;
+}
+
+.post-edit-state {
+      min-height: 18px;
+      margin: 0;
+      color: #a34f55;
+      font-size: 13px;
+}
+
+.post-edit-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+}
+
+.post-edit-actions button {
+      min-height: 40px;
+      padding: 8px 14px;
+      border: 1px solid #d9edf5;
+      border-radius: 10px;
+      background: #f7fcff;
+      color: #557080;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+}
+
+.post-edit-actions button[type="submit"] {
+      border-color: #d7a26d;
+      background: #d7a26d;
+      color: #fff;
+}
+
+.post-edit-actions button:disabled {
+      cursor: wait;
+      opacity: 0.7;
+}
+
       
