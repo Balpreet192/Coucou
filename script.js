@@ -546,11 +546,15 @@ function createOverflowMenu(ariaLabel, actions) {
         const wasOpen = !menu.hidden;
         document.querySelectorAll(".overflow-menu-panel").forEach((openMenu) => {
             openMenu.hidden = true;
+            const openCard = openMenu.closest(".saved-item-thumb");
+            if (openCard) openCard.classList.remove("menu-open");
             const openTrigger = openMenu.parentElement.querySelector(".overflow-menu-trigger");
             if (openTrigger) openTrigger.setAttribute("aria-expanded", "false");
         });
         menu.hidden = wasOpen;
         trigger.setAttribute("aria-expanded", String(!wasOpen));
+        const card = wrapper.closest(".saved-item-thumb");
+        if (card && !wasOpen) card.classList.add("menu-open");
     });
 
     actions.forEach((action) => {
@@ -564,6 +568,8 @@ function createOverflowMenu(ariaLabel, actions) {
             event.stopPropagation();
             menu.hidden = true;
             trigger.setAttribute("aria-expanded", "false");
+            const card = wrapper.closest(".saved-item-thumb");
+            if (card) card.classList.remove("menu-open");
             action.onClick(button);
         });
         menu.appendChild(button);
@@ -579,6 +585,8 @@ function initOverflowMenus() {
         if (event.target.closest(".overflow-menu")) return;
         document.querySelectorAll(".overflow-menu-panel:not([hidden])").forEach((menu) => {
             menu.hidden = true;
+            const card = menu.closest(".saved-item-thumb");
+            if (card) card.classList.remove("menu-open");
             const trigger = menu.parentElement.querySelector(".overflow-menu-trigger");
             if (trigger) trigger.setAttribute("aria-expanded", "false");
         });
@@ -587,6 +595,8 @@ function initOverflowMenus() {
         if (event.key !== "Escape") return;
         document.querySelectorAll(".overflow-menu-panel:not([hidden])").forEach((menu) => {
             menu.hidden = true;
+            const card = menu.closest(".saved-item-thumb");
+            if (card) card.classList.remove("menu-open");
             const trigger = menu.parentElement.querySelector(".overflow-menu-trigger");
             if (trigger) {
                 trigger.setAttribute("aria-expanded", "false");
@@ -600,7 +610,7 @@ function createSavedItemMenu(collectionType, item) {
     const itemId = getCollectionItemId(collectionType, item);
     const title = item.title || item.name || "item";
     return createOverflowMenu(`Actions for ${title}`, [{
-        label: "Remove from collection",
+        label: "Remove",
         danger: true,
         onClick: (button) => void handleSavedCollectionRemove(collectionType, itemId, item, button)
     }]);
@@ -2719,6 +2729,7 @@ function initBookSearch() {
 
 // DISCOVER CREATORS LOGIC
 let discoverProfiles = [];
+let discoverPostsRequestId = 0;
 
 async function createCreatorCard(profile) {
     const card = document.createElement("article");
@@ -2735,7 +2746,17 @@ async function createCreatorCard(profile) {
     }
 
     const heading = document.createElement("h4");
-    heading.textContent = profile.username ? `@${profile.username}` : "Coucou member";
+    if (profile.username) {
+        const username = document.createElement("button");
+        username.type = "button";
+        username.className = "public-user-name-link";
+        username.dataset.userAction = "view";
+        username.dataset.publicId = profile.public_id;
+        username.textContent = `@${profile.username}`;
+        heading.appendChild(username);
+    } else {
+        heading.textContent = "Coucou member";
+    }
     card.appendChild(heading);
 
     const bio = document.createElement("p");
@@ -2766,6 +2787,106 @@ async function createCreatorCard(profile) {
         card.appendChild(followButton);
     }
     return card;
+}
+
+async function loadDiscoverPosts() {
+    const feed = document.getElementById("public-posts-feed");
+    const state = document.getElementById("public-posts-state");
+    if (!feed || !state) return;
+
+    const requestId = ++discoverPostsRequestId;
+    feed.replaceChildren();
+    if (!window.coucouSupabase) {
+        state.textContent = "Public posts are unavailable because Supabase is not connected.";
+        return;
+    }
+
+    state.textContent = "Loading public posts...";
+    try {
+        const mediaSelection = `
+            id,
+            author_id,
+            text,
+            image_paths,
+            created_at,
+            author:profiles!posts_author_id_fkey!inner(username, public_id, is_private),
+            comments(id, post_id, author_id, text, created_at, commenter:profiles!comments_author_id_fkey(username))
+        `;
+        const textOnlySelection = `
+            id,
+            author_id,
+            text,
+            created_at,
+            author:profiles!posts_author_id_fkey!inner(username, public_id, is_private),
+            comments(id, post_id, author_id, text, created_at, commenter:profiles!comments_author_id_fkey(username))
+        `;
+        let query = await window.coucouSupabase
+            .from("posts")
+            .select(mediaSelection)
+            .eq("author.is_private", false)
+            .order("created_at", { ascending: false })
+            .limit(50);
+        if (query.error && /image_paths|column/i.test(query.error.message || "")) {
+            query = await window.coucouSupabase
+                .from("posts")
+                .select(textOnlySelection)
+                .eq("author.is_private", false)
+                .order("created_at", { ascending: false })
+                .limit(50);
+        }
+        if (query.error) throw query.error;
+        if (requestId !== discoverPostsRequestId) return;
+
+        const seenPostIds = new Set();
+        const posts = (query.data || []).filter((post) => {
+            const author = post.author;
+            if (
+                !post.id ||
+                seenPostIds.has(post.id) ||
+                !author ||
+                author.is_private !== false ||
+                !author.public_id
+            ) {
+                return false;
+            }
+            seenPostIds.add(post.id);
+            return true;
+        });
+
+        if (!posts.length) {
+            state.textContent = "No public posts to show yet.";
+            return;
+        }
+
+        await loadPostLikeState(posts);
+        if (requestId !== discoverPostsRequestId) return;
+
+        const mediaPaths = Array.from(new Set(posts.flatMap((post) => post.image_paths || [])));
+        if (mediaPaths.length) {
+            try {
+                const urlsByPath = await getSignedMediaUrls(mediaPaths);
+                posts.forEach((post) => {
+                    post.image_urls = (post.image_paths || [])
+                        .map((path) => urlsByPath.get(path))
+                        .filter(Boolean);
+                });
+            } catch (error) {
+                console.error("[Discover] Public post photos could not be loaded:", error);
+                state.textContent = `Public posts loaded, but some photos could not be loaded: ${error.message || "Please try again."}`;
+            }
+        }
+        if (requestId !== discoverPostsRequestId) return;
+
+        posts.forEach((post) => {
+            publicProfilesById.set(post.author.public_id, post.author);
+            feed.appendChild(createPostElement(post));
+        });
+        if (!state.textContent.startsWith("Public posts loaded")) state.textContent = "";
+    } catch (error) {
+        if (requestId !== discoverPostsRequestId) return;
+        state.textContent = `Could not load public posts: ${error.message || "Please try again."}`;
+        console.error("[Discover] Public posts could not be loaded:", error);
+    }
 }
 
 async function renderCreators() {
@@ -3281,7 +3402,17 @@ function createPublicUserCard(profile, socialState, includeViewAction) {
     card.className = "public-user-card";
 
     const heading = document.createElement("h4");
-    heading.textContent = profile.username ? `@${profile.username}` : "Coucou member";
+    if (profile.username) {
+        const username = document.createElement("button");
+        username.type = "button";
+        username.className = "public-user-name-link";
+        username.dataset.userAction = "view";
+        username.dataset.publicId = profile.public_id;
+        username.textContent = `@${profile.username}`;
+        heading.appendChild(username);
+    } else {
+        heading.textContent = "Coucou member";
+    }
     card.appendChild(heading);
 
     const publicId = document.createElement("p");
@@ -3341,6 +3472,18 @@ function renderUserSearchResults() {
         const state = publicSocialState.get(profile.public_id);
         resultsContainer.appendChild(createPublicUserCard(profile, state, true));
     });
+}
+
+function getCurrentPublicProfile() {
+    if (!currentProfile || !currentProfile.public_id || !currentProfile.username) return null;
+    return {
+        public_id: currentProfile.public_id,
+        username: currentProfile.username,
+        bio: currentProfile.bio || null,
+        avatar_path: currentProfile.avatar_path || null,
+        is_private: Boolean(currentProfile.is_private),
+        can_view: true
+    };
 }
 
 function renderPublicProfileView(profile, socialState) {
@@ -3447,13 +3590,18 @@ async function searchPublicUsers() {
         if (error) throw error;
 
         const profilesByPublicId = new Map();
+        const ownProfile = getCurrentPublicProfile();
+        if (
+            ownProfile &&
+            (
+                ownProfile.username.toLowerCase().includes(query.toLowerCase()) ||
+                ownProfile.public_id.toLowerCase() === query.toLowerCase()
+            )
+        ) {
+            profilesByPublicId.set(ownProfile.public_id, ownProfile);
+        }
         (data || []).forEach((profile) => {
-            if (
-                profile.public_id &&
-                profile.public_id !== (currentProfile && currentProfile.public_id)
-            ) {
-                profilesByPublicId.set(profile.public_id, profile);
-            }
+            if (profile.public_id) profilesByPublicId.set(profile.public_id, profile);
         });
         userSearchResults = Array.from(profilesByPublicId.values()).slice(0, 12);
         publicProfilesById = new Map(discoverProfiles.map((profile) => [profile.public_id, profile]));
@@ -3655,9 +3803,15 @@ function initUserSearch() {
         userSearchRequestId += 1;
         userSearchTimer = window.setTimeout(() => void searchPublicUsers(), 350);
     });
-    discoverSection.addEventListener("click", (event) => {
+    document.addEventListener("click", (event) => {
         const button = event.target.closest("[data-user-action]");
-        if (!button || !discoverSection.contains(button)) return;
+        if (
+            !button ||
+            (!discoverSection.contains(button) && !button.classList.contains("post-author-link"))
+        ) return;
+        if (button.classList.contains("post-author-link") && !discoverSection.contains(button)) {
+            activateContentSection("discover");
+        }
         void handlePublicUserAction(button);
     });
     void loadDiscoverUsers();
@@ -3672,6 +3826,36 @@ function renderPosts(posts) {
     if (myPostsFeed) myPostsFeed.innerHTML = "";
     posts.forEach((post) => {
         if (myPostsFeed) myPostsFeed.appendChild(createPostElement(post));
+    });
+}
+
+async function loadPostLikeState(posts) {
+    if (!posts.length) return;
+    const { data: likes, error: likesError } = await window.coucouSupabase
+        .from("post_likes")
+        .select("post_id, user_id")
+        .in("post_id", posts.map((post) => post.id));
+
+    if (likesError) {
+        console.warn("[Posts] Persistent like data is unavailable:", likesError.message);
+        posts.forEach((post) => {
+            post.likes = 0;
+            post.liked = false;
+        });
+        return;
+    }
+
+    const likeCounts = new Map();
+    const likedPostIds = new Set();
+    (likes || []).forEach((like) => {
+        likeCounts.set(like.post_id, (likeCounts.get(like.post_id) || 0) + 1);
+        if (currentSessionUser && like.user_id === currentSessionUser.id) {
+            likedPostIds.add(like.post_id);
+        }
+    });
+    posts.forEach((post) => {
+        post.likes = likeCounts.get(post.id) || 0;
+        post.liked = likedPostIds.has(post.id);
     });
 }
 
@@ -3730,33 +3914,7 @@ async function loadPostsFromSupabase() {
     }
 
     const posts = query.data || [];
-    if (posts.length) {
-        const { data: likes, error: likesError } = await window.coucouSupabase
-            .from("post_likes")
-            .select("post_id, user_id")
-            .in("post_id", posts.map((post) => post.id));
-
-        if (likesError) {
-            console.warn("[Posts] Persistent like data is unavailable:", likesError.message);
-            posts.forEach((post) => {
-                post.likes = 0;
-                post.liked = false;
-            });
-        } else {
-            const likeCounts = new Map();
-            const likedPostIds = new Set();
-            (likes || []).forEach((like) => {
-                likeCounts.set(like.post_id, (likeCounts.get(like.post_id) || 0) + 1);
-                if (currentSessionUser && like.user_id === currentSessionUser.id) {
-                    likedPostIds.add(like.post_id);
-                }
-            });
-            posts.forEach((post) => {
-                post.likes = likeCounts.get(post.id) || 0;
-                post.liked = likedPostIds.has(post.id);
-            });
-        }
-    }
+    await loadPostLikeState(posts);
 
     const mediaPaths = mediaSchemaAvailable
         ? Array.from(new Set(posts.flatMap((post) => post.image_paths || [])))
@@ -3847,6 +4005,8 @@ function updateProfileAuthUi(user, profile) {
     currentSessionUser = user || null;
     authSessionResolved = true;
     currentProfile = profile || null;
+    const ownPublicProfile = getCurrentPublicProfile();
+    if (ownPublicProfile) publicProfilesById.set(ownPublicProfile.public_id, ownPublicProfile);
     void setNotificationsUser(user || null);
 
     const name = document.getElementById("profile-display-name");
@@ -3917,6 +4077,7 @@ function updateProfileAuthUi(user, profile) {
         }
         void loadSavedCollectionsForUser(null);
         void loadPostsFromSupabase();
+        void loadDiscoverPosts();
         return;
     }
 
@@ -3960,6 +4121,7 @@ function updateProfileAuthUi(user, profile) {
         void loadFollowRequests();
     }
     void loadPostsFromSupabase();
+    void loadDiscoverPosts();
 }
 
 async function saveUserProfile(username, bio, isPrivate) {
@@ -4877,6 +5039,18 @@ async function togglePostLike(postData, postElement, likeButton, likeCount) {
     likeCount.textContent = String(nextCount);
 }
 
+function formatPostTimestamp(createdAt) {
+    if (!createdAt) return "Just now";
+    const date = new Date(createdAt);
+    if (Number.isNaN(date.getTime())) return "Just now";
+    const elapsedSeconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+    if (elapsedSeconds < 60) return "Just now";
+    if (elapsedSeconds < 3600) return `${Math.floor(elapsedSeconds / 60)}m ago`;
+    if (elapsedSeconds < 86400) return `${Math.floor(elapsedSeconds / 3600)}h ago`;
+    if (elapsedSeconds < 604800) return `${Math.floor(elapsedSeconds / 86400)}d ago`;
+    return date.toLocaleDateString();
+}
+
 function createPostElement(postData) {
     const post = document.createElement("div");
     post.className = "post-card";
@@ -4887,14 +5061,21 @@ function createPostElement(postData) {
     const header = document.createElement("div");
     header.className = "post-header";
 
-    const name = document.createElement("strong");
     const postUsername = postData.author && postData.author.username
         ? getNormalizedUsername(postData.author.username)
         : "user";
+    const publicId = postData.author && postData.author.public_id;
+    const name = publicId ? document.createElement("button") : document.createElement("strong");
+    if (publicId) {
+        name.type = "button";
+        name.className = "post-author-link";
+        name.dataset.userAction = "view";
+        name.dataset.publicId = publicId;
+    }
     name.textContent = "@" + postUsername;
 
     const time = document.createElement("span");
-    time.textContent = " • Just now";
+    time.textContent = ` • ${formatPostTimestamp(postData.created_at)}`;
 
     header.appendChild(name);
     header.appendChild(time);
@@ -4918,8 +5099,9 @@ function createPostElement(postData) {
     content.textContent = postData.text || "";
     if (!postData.text) content.hidden = true;
 
+    let postMenu = null;
     if (currentSessionUser && isUserPostAuthor(postData, currentSessionUser)) {
-        header.appendChild(createOverflowMenu("Post actions", [
+        postMenu = createOverflowMenu("Post actions", [
             {
                 label: "Edit post",
                 onClick: () => void handlePostEdit(postData, post, content)
@@ -4929,7 +5111,8 @@ function createPostElement(postData) {
                 danger: true,
                 onClick: () => void handlePostDelete(postData, post)
             }
-        ]));
+        ]);
+        postMenu.classList.add("post-overflow-menu");
     }
 
     const actions = document.createElement("div");
@@ -5048,8 +5231,9 @@ function createPostElement(postData) {
     commentsWrap.appendChild(commentForm);
     commentsWrap.appendChild(commentList);
 
-    post.appendChild(header);
+    if (postMenu) post.appendChild(postMenu);
     if (gallery) post.appendChild(gallery);
+    post.appendChild(header);
     if (postData.text) post.appendChild(content);
     post.appendChild(actions);
     post.appendChild(commentsWrap);
@@ -5286,4 +5470,5 @@ window.addEventListener("DOMContentLoaded", () => {
     renderSavedMusic();
     renderSavedBooks();
     void loadPostsFromSupabase();
+    void loadDiscoverPosts();
 });
