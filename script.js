@@ -2996,6 +2996,7 @@ let userSearchResults = [];
 let publicProfilesById = new Map();
 let publicSocialState = new Map();
 let viewedPublicProfileId = null;
+let viewedProfileRequestId = 0;
 let profileAvatarLoadGeneration = 0;
 let notificationsChannel = null;
 let notificationsUserId = null;
@@ -3400,24 +3401,20 @@ function setUserSearchState(message, isError) {
 function createPublicUserCard(profile, socialState, includeViewAction) {
     const card = document.createElement("article");
     card.className = "public-user-card";
+    card.dataset.publicId = profile.public_id;
+    card.tabIndex = 0;
 
+    const identity = document.createElement("div");
+    identity.className = "public-user-identity";
+    identity.appendChild(createPublicProfileAvatar(profile));
     const heading = document.createElement("h4");
-    if (profile.username) {
-        const username = document.createElement("button");
-        username.type = "button";
-        username.className = "public-user-name-link";
-        username.dataset.userAction = "view";
-        username.dataset.publicId = profile.public_id;
-        username.textContent = `@${profile.username}`;
-        heading.appendChild(username);
-    } else {
-        heading.textContent = "Coucou member";
-    }
-    card.appendChild(heading);
+    heading.textContent = profile.username ? `@${profile.username}` : "Coucou member";
+    identity.appendChild(heading);
+    card.appendChild(identity);
 
     const publicId = document.createElement("p");
     publicId.className = "public-user-id";
-    publicId.textContent = `Coucou ID: ${profile.public_id}`;
+    publicId.textContent = `Coucou ID: ${profile.public_id || "Unavailable"}`;
     card.appendChild(publicId);
 
     if (profile.is_private) {
@@ -3463,6 +3460,37 @@ function createPublicUserCard(profile, socialState, includeViewAction) {
     return card;
 }
 
+function createPublicProfileAvatar(profile) {
+    const avatar = document.createElement("div");
+    avatar.className = "public-user-avatar-fallback";
+    avatar.setAttribute("aria-hidden", "true");
+    const fallback = document.createElement("span");
+    fallback.textContent = (profile.username || "C").trim().charAt(0).toUpperCase();
+    avatar.appendChild(fallback);
+
+    if (profile.avatar_path) {
+        void getSignedMediaUrl(profile.avatar_path).then((url) => {
+            if (!url || !avatar.isConnected) return;
+            const image = document.createElement("img");
+            image.className = "public-user-avatar";
+            image.alt = "";
+            image.hidden = true;
+            image.src = url;
+            image.addEventListener("load", () => {
+                fallback.hidden = true;
+                image.hidden = false;
+            }, { once: true });
+            image.addEventListener("error", () => {
+                fallback.hidden = false;
+            }, { once: true });
+            avatar.appendChild(image);
+        }).catch((error) => {
+            console.error("[Discover] Could not load profile picture:", error);
+        });
+    }
+    return avatar;
+}
+
 function renderUserSearchResults() {
     const resultsContainer = document.getElementById("user-search-results");
     if (!resultsContainer) return;
@@ -3494,24 +3522,20 @@ function renderPublicProfileView(profile, socialState) {
     const heading = document.createElement("h3");
     heading.textContent = profile.username ? `@${profile.username}` : "Coucou member";
     profileView.appendChild(heading);
-    const publicId = document.createElement("p");
-    publicId.textContent = `Coucou ID: ${profile.public_id}`;
-    profileView.appendChild(publicId);
     const canView = !profile.is_private || profile.can_view;
+    profileView.appendChild(createPublicProfileAvatar({
+        ...profile,
+        avatar_path: canView ? profile.avatar_path : null
+    }));
+    const publicId = document.createElement("p");
+    publicId.className = "public-profile-id";
+    publicId.textContent = `Coucou ID: ${profile.public_id || "Unavailable"}`;
+    profileView.appendChild(publicId);
     if (profile.is_private && !canView) {
         const notice = document.createElement("p");
         notice.className = "private-profile-notice";
         notice.textContent = "This account is private. Send a follow request to see the profile and posts.";
         profileView.appendChild(notice);
-    }
-    if (profile.avatar_path && canView) {
-        const avatar = document.createElement("img");
-        avatar.className = "public-user-avatar";
-        avatar.alt = "Profile picture";
-        profileView.appendChild(avatar);
-        void getSignedMediaUrl(profile.avatar_path).then((url) => {
-            if (url && avatar.isConnected) avatar.src = url;
-        }).catch((error) => console.error("[Profile] Could not load profile picture:", error));
     }
     if (profile.bio && canView) {
         const bio = document.createElement("p");
@@ -3537,17 +3561,23 @@ function renderPublicProfileView(profile, socialState) {
     }
 
     viewedPublicProfileId = profile.public_id;
+    profileView.appendChild(createBackToResultsButton());
+    profileView.hidden = false;
+}
+
+function createBackToResultsButton() {
     const backButton = document.createElement("button");
     backButton.type = "button";
     backButton.className = "secondary-auth-button";
     backButton.textContent = "Back to results";
     backButton.addEventListener("click", () => {
-        profileView.hidden = true;
+        viewedProfileRequestId += 1;
+        const profileView = document.getElementById("public-profile-view");
+        if (profileView) profileView.hidden = true;
         viewedPublicProfileId = null;
         document.getElementById("user-search-input")?.focus();
-    }, { once: true });
-    profileView.appendChild(backButton);
-    profileView.hidden = false;
+    });
+    return backButton;
 }
 
 async function loadPublicSocialState(publicIds) {
@@ -3567,6 +3597,8 @@ async function searchPublicUsers() {
 
     const requestId = ++userSearchRequestId;
     const query = getNormalizedUsername(input.value).trim();
+    viewedProfileRequestId += 1;
+    viewedPublicProfileId = null;
     profileView.hidden = true;
     resultsContainer.replaceChildren();
     userSearchResults = [];
@@ -3649,30 +3681,45 @@ async function refreshPublicSocialState() {
 
 async function loadViewedPublicProfile(publicId) {
     const profileView = document.getElementById("public-profile-view");
+    const fallbackProfile = publicProfilesById.get(publicId);
+    if (!profileView || !fallbackProfile) return;
+    const requestId = ++viewedProfileRequestId;
+    profileView.replaceChildren();
+    profileView.hidden = false;
+    const loading = document.createElement("p");
+    loading.textContent = "Loading profile...";
+    profileView.appendChild(loading);
+    profileView.appendChild(createBackToResultsButton());
+    viewedPublicProfileId = publicId;
+
     try {
         const { data, error } = await window.coucouSupabase.rpc("get_coucou_profile", {
             p_public_id: publicId
         });
+        if (requestId !== viewedProfileRequestId || viewedPublicProfileId !== publicId) return;
         if (error) throw error;
         const profile = data && data[0];
-        if (!profile) {
-            setUserSearchState("This profile is no longer available.", true);
-            return;
+        const displayedProfile = profile ? { ...fallbackProfile, ...profile } : fallbackProfile;
+        if (profile) {
+            publicProfilesById.set(publicId, displayedProfile);
+            publicSocialState.set(publicId, {
+                followers_count: profile.followers_count,
+                following_count: profile.following_count,
+                is_following: profile.is_following,
+                has_pending_request: profile.has_pending_request
+            });
         }
-        publicProfilesById.set(publicId, profile);
-        publicSocialState.set(publicId, {
-            followers_count: profile.followers_count,
-            following_count: profile.following_count,
-            is_following: profile.is_following,
-            has_pending_request: profile.has_pending_request
-        });
-        renderPublicProfileView(profile, publicSocialState.get(publicId));
-        if (profileView) profileView.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        renderPublicProfileView(displayedProfile, publicSocialState.get(publicId));
+        profileView.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (error) {
-        if (profileView) {
-            profileView.hidden = false;
-            profileView.textContent = `Could not load this profile: ${error.message || "Please try again."}`;
-        }
+        if (requestId !== viewedProfileRequestId || viewedPublicProfileId !== publicId) return;
+        console.error("[Discover] Could not load profile details:", error);
+        renderPublicProfileView(fallbackProfile, publicSocialState.get(publicId));
+        const notice = document.createElement("p");
+        notice.className = "public-profile-load-state";
+        notice.textContent = "Some profile details could not be refreshed. Showing available information.";
+        const backButton = profileView.querySelector(".secondary-auth-button");
+        if (backButton) backButton.before(notice);
     }
 }
 
@@ -3805,14 +3852,27 @@ function initUserSearch() {
     });
     document.addEventListener("click", (event) => {
         const button = event.target.closest("[data-user-action]");
-        if (
-            !button ||
-            (!discoverSection.contains(button) && !button.classList.contains("post-author-link"))
-        ) return;
-        if (button.classList.contains("post-author-link") && !discoverSection.contains(button)) {
-            activateContentSection("discover");
+        if (button && discoverSection.contains(button)) {
+            void handlePublicUserAction(button);
+            return;
         }
-        void handlePublicUserAction(button);
+        if (button && button.classList.contains("post-author-link")) {
+            activateContentSection("discover");
+            void handlePublicUserAction(button);
+            return;
+        }
+
+        const resultCard = event.target.closest(".public-user-card[data-public-id]");
+        if (!resultCard || !discoverSection.contains(resultCard)) return;
+        const profile = publicProfilesById.get(resultCard.dataset.publicId);
+        if (profile) void loadViewedPublicProfile(profile.public_id);
+    });
+    discoverSection.addEventListener("keydown", (event) => {
+        const card = event.target.closest(".public-user-card[data-public-id]");
+        if (!card || event.target !== card || !["Enter", " "].includes(event.key)) return;
+        event.preventDefault();
+        const profile = publicProfilesById.get(card.dataset.publicId);
+        if (profile) void loadViewedPublicProfile(profile.public_id);
     });
     void loadDiscoverUsers();
 }

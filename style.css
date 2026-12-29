@@ -3098,6 +3098,60 @@ header p {
       background: #f9fdff;
 }
 
+.public-user-card {
+      cursor: pointer;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.public-user-card:hover,
+.public-user-card:focus-visible {
+      border-color: #b8dce9;
+      box-shadow: 0 5px 16px rgba(10, 48, 68, 0.1);
+      transform: translateY(-1px);
+}
+
+.public-user-identity {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+}
+
+.public-user-identity h4 {
+      min-width: 0;
+      margin: 0;
+      overflow-wrap: anywhere;
+}
+
+.public-user-avatar-fallback {
+      display: inline-flex;
+      flex: 0 0 56px;
+      align-items: center;
+      justify-content: center;
+      width: 56px;
+      height: 56px;
+      overflow: hidden;
+      border: 1px solid #cfeaf3;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #e8f7ff, #fff4e2);
+      color: #7a4a1d;
+      font-size: 20px;
+      font-weight: 700;
+}
+
+.public-user-avatar-fallback img,
+.public-profile-view .public-user-avatar-fallback img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      object-fit: cover;
+}
+
+.public-user-avatar-fallback img[hidden] {
+      display: none;
+}
+
 .public-user-card h4 {
       color: #6b4c5a;
       font-size: 18px;
@@ -3110,8 +3164,26 @@ header p {
 }
 
 .public-user-id {
+      margin: 0;
       color: #7a4a1d;
       font-weight: 600;
+}
+
+.public-profile-id {
+      margin: 0;
+      color: #7a4a1d;
+      font-size: 13px;
+      font-weight: 600;
+}
+
+.public-profile-view > .public-user-avatar-fallback {
+      margin: 2px 0;
+}
+
+.public-profile-load-state {
+      margin: 0;
+      color: #557080;
+      font-size: 13px;
 }
 
 .public-user-counts {
@@ -3588,6 +3660,8 @@ header p {
 /* Post photos and contextual actions */
 .post-card {
       position: relative;
+      display: flex;
+      flex-direction: column;
       overflow: visible;
 }
 
@@ -3626,10 +3700,10 @@ header p {
 }
 
 .post-overflow-menu {
-      position: absolute;
-      top: 10px;
-      right: 10px;
+      position: relative;
+      align-self: flex-end;
       z-index: 10;
+      margin: 0 2px 8px 0;
 }
 
 .overflow-menu-trigger {
