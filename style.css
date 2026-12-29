@@ -993,9 +993,9 @@ header p {
 }
 
 .my-posts-feed {
-      width: 100%;
+      width: min(100%, 780px);
       min-width: 0;
-      margin: 0;
+      margin: 0 auto;
       display: flex;
       flex-direction: column;
       gap: 16px;
@@ -3693,6 +3693,24 @@ header p {
       border-radius: 12px;
 }
 
+@media (min-width: 769px) and (max-width: 1023px) {
+      .post-image-gallery img {
+            align-self: center;
+            width: auto;
+            max-width: min(100%, 600px);
+            max-height: min(68vh, 520px);
+      }
+}
+
+@media (min-width: 1024px) {
+      .post-image-gallery img {
+            align-self: center;
+            width: auto;
+            max-width: min(100%, 680px);
+            max-height: min(70vh, 640px);
+      }
+}
+
 .overflow-menu {
       position: relative;
       flex: 0 0 auto;
@@ -3889,7 +3907,7 @@ header p {
       display: flex;
       flex-direction: column;
       gap: 16px;
-      width: min(100%, 900px);
+      width: min(100%, 780px);
       margin: 0 auto;
 }
 
