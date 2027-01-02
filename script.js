@@ -198,6 +198,12 @@ function saveLocalCollectionItems(collectionType, items) {
 }
 
 function getSavedCollectionItems(collectionType) {
+    if (window.coucouSupabase) {
+        return currentSessionUser && remoteSavedCollectionsUserId === currentSessionUser.id
+            ? remoteSavedCollections[collectionType] || []
+            : [];
+    }
+
     const localItems = getLocalSavedCollectionItems(collectionType);
     const remoteItems = remoteSavedCollections[collectionType] || [];
     const itemsById = new Map();
@@ -214,6 +220,16 @@ function getSavedCollectionItems(collectionType) {
 }
 
 function isCollectionItemSaved(collectionType, itemId) {
+    if (window.coucouSupabase) {
+        return Boolean(
+            currentSessionUser &&
+            remoteSavedCollectionsUserId === currentSessionUser.id &&
+            (remoteSavedCollections[collectionType] || []).some(
+                (item) => getCollectionItemId(collectionType, item) === String(itemId)
+            )
+        );
+    }
+
     const sourceItems = currentSessionUser
         ? remoteSavedCollections[collectionType] || []
         : getLocalSavedCollectionItems(collectionType);
@@ -410,6 +426,9 @@ async function toggleSavedCollectionItem(collectionType, itemId, snapshot, shoul
     if (!signedInUserId) {
         if (window.coucouSupabase && !authSessionResolved) {
             throw new Error("Checking your account session. Please try saving again in a moment.");
+        }
+        if (window.coucouSupabase) {
+            throw new Error("Sign in to save items to your personal collections.");
         }
         const localItems = getLocalSavedCollectionItems(collectionType);
         const existingIndex = localItems.findIndex((item) => getCollectionItemId(collectionType, item) === normalizedId);
@@ -3001,6 +3020,8 @@ let profileAvatarLoadGeneration = 0;
 let notificationsChannel = null;
 let notificationsUserId = null;
 let notificationsLoadGeneration = 0;
+let authStateGeneration = 0;
+let postFeedLoadGeneration = 0;
 
 const notificationMessages = {
     new_follower: (notification) => `@${notification.actor_username || "someone"} started following you.`,
@@ -3920,18 +3941,24 @@ async function loadPostLikeState(posts) {
 }
 
 async function loadPostsFromSupabase() {
+    const generation = ++postFeedLoadGeneration;
+    const requestedUserId = currentSessionUser ? currentSessionUser.id : null;
+    const isCurrentRequest = () =>
+        generation === postFeedLoadGeneration &&
+        (currentSessionUser ? currentSessionUser.id : null) === requestedUserId;
+
     if (!window.coucouSupabase) {
         renderPosts([]);
         return;
     }
 
-    const mediaSchemaAvailable = Boolean(currentSessionUser && currentProfile && currentProfile.public_id);
+    const mediaSchemaAvailable = Boolean(window.coucouSupabase);
     const basePostSelection = `
             id,
             author_id,
             text,
             created_at,
-            author:profiles!posts_author_id_fkey(username),
+            author:profiles!posts_author_id_fkey(username, is_private),
             comments(id, post_id, author_id, text, created_at, commenter:profiles!comments_author_id_fkey(username))
         `;
     const mediaPostSelection = `
@@ -3940,7 +3967,7 @@ async function loadPostsFromSupabase() {
             text,
             image_paths,
             created_at,
-            author:profiles!posts_author_id_fkey(username, avatar_path, public_id),
+            author:profiles!posts_author_id_fkey(username, avatar_path, public_id, is_private),
             comments(id, post_id, author_id, text, created_at, commenter:profiles!comments_author_id_fkey(username))
         `;
     let query = await window.coucouSupabase
@@ -3968,13 +3995,18 @@ async function loadPostsFromSupabase() {
     }
 
     if (query.error) {
+        if (!isCurrentRequest()) return;
         console.error("[Posts] Supabase post load failed:", query.error.message);
         renderPosts([]);
         return;
     }
 
-    const posts = query.data || [];
+    if (!isCurrentRequest()) return;
+    const posts = (query.data || []).filter((post) => (
+        requestedUserId !== null || (post.author && post.author.is_private === false)
+    ));
     await loadPostLikeState(posts);
+    if (!isCurrentRequest()) return;
 
     const mediaPaths = mediaSchemaAvailable
         ? Array.from(new Set(posts.flatMap((post) => post.image_paths || [])))
@@ -3993,6 +4025,7 @@ async function loadPostsFromSupabase() {
             console.error("[Posts] Post images could not be loaded:", error);
         }
     }
+    if (!isCurrentRequest()) return;
     renderPosts(posts);
     const postCount = document.getElementById("profile-post-count");
     if (postCount && currentSessionUser) {
@@ -4113,6 +4146,18 @@ function updateProfileAuthUi(user, profile) {
         if (followerCount) followerCount.textContent = "0";
         if (followingCount) followingCount.textContent = "0";
         if (profileSocialState) profileSocialState.textContent = "";
+        viewedProfileRequestId += 1;
+        viewedPublicProfileId = null;
+        const publicProfileView = document.getElementById("public-profile-view");
+        if (publicProfileView) {
+            publicProfileView.replaceChildren();
+            publicProfileView.hidden = true;
+        }
+        const publicProfileResults = document.getElementById("user-search-results");
+        if (publicProfileResults) publicProfileResults.replaceChildren();
+        userSearchResults = [];
+        publicProfilesById = new Map();
+        publicSocialState = new Map();
         void loadDiscoverUsers();
         void loadFollowRequests();
         if (!passwordRecoveryActive) {
@@ -4778,8 +4823,10 @@ function initProfileAuth() {
         });
     }
 
+    const initialAuthGeneration = authStateGeneration;
     window.coucouSupabase.auth.getSession()
         .then(async ({ data, error }) => {
+            if (initialAuthGeneration !== authStateGeneration) return;
             authSessionResolved = true;
             if (error) {
                 setProfileAuthState(error.message, true);
@@ -4787,6 +4834,7 @@ function initProfileAuth() {
             }
             const user = data.session && data.session.user;
             const profile = user ? await ensureProfileForUser(user) : null;
+            if (initialAuthGeneration !== authStateGeneration) return;
             updateProfileAuthUi(user, profile);
         })
         .catch((error) => {
@@ -4796,8 +4844,15 @@ function initProfileAuth() {
         });
 
     window.coucouSupabase.auth.onAuthStateChange((event, session) => {
+        const generation = ++authStateGeneration;
         authSessionResolved = true;
         currentSessionUser = session && session.user ? session.user : null;
+        if (!currentSessionUser) {
+            currentProfile = null;
+            postFeedLoadGeneration += 1;
+            discoverPostsRequestId += 1;
+            renderPosts([]);
+        }
         const nativePasswordRecovery = window.COUCOU_PASSWORD_RECOVERY_PENDING && event === "SIGNED_IN";
         if ((event === "PASSWORD_RECOVERY" || nativePasswordRecovery) && session && session.user) {
             currentSessionUser = session.user;
@@ -4815,6 +4870,10 @@ function initProfileAuth() {
             try {
                 const user = session && session.user;
                 const profile = user ? await ensureProfileForUser(user) : null;
+                if (
+                    generation !== authStateGeneration ||
+                    (currentSessionUser && currentSessionUser.id !== user?.id)
+                ) return;
                 updateProfileAuthUi(user, profile);
             } catch (error) {
                 setProfileAuthState("Unable to load your account profile. Please try again.", true);
@@ -4928,14 +4987,6 @@ async function handlePostEdit(postData, postElement, contentElement) {
     editForm.addEventListener("submit", async (event) => {
         event.preventDefault();
         const nextText = textArea.value.trim();
-        if (nextText === "" && originalText.trim()) {
-            state.textContent = "Your existing caption is still here. Enter a caption before saving.";
-            return;
-        }
-        if (!nextText && !(postData.image_paths && postData.image_paths.length)) {
-            state.textContent = "A post needs a caption or at least one photo.";
-            return;
-        }
         if (nextText === originalText) {
             editForm.remove();
             if (contentElement) contentElement.hidden = !postData.text;
